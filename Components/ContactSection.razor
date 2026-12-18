@@ -1,5 +1,8 @@
 @using BlazorPortfolio.Models
 @using Microsoft.AspNetCore.SignalR.Client
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
 
 <section id="contact">
     <div class="flex items-center gap-4 mb-10">
@@ -17,18 +20,87 @@
             <EditForm Model="@_contactForm" OnValidSubmit="HandleContactSubmit" Enhance="false" class="space-y-4">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div class="space-y-1">
-                        <label class="text-[10px] font-mono text-slate-500 uppercase">姓名 *</label>
-                        <InputText @bind-Value="_contactForm.Name" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white" />
+                        <div class="flex items-center justify-between gap-2">
+                            <label class="text-[10px] font-mono text-slate-500 uppercase">姓名 *</label>
+                            <button type="button"
+                                    @onclick="() => ToggleSpeechAsync(SpeechField.Name, NameInputId)"
+                                    disabled="@(_speechBusy || (_isRecording && _activeField != SpeechField.Name))"
+                                    title="语音输入姓名"
+                                    class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed @GetMicButtonClass(SpeechField.Name)">
+                                <span class="material-symbols-outlined text-[13px]">@(_isRecording && _activeField == SpeechField.Name ? "stop_circle" : "mic")</span>
+                                @(_isRecording && _activeField == SpeechField.Name ? "停止" : "语音")
+                            </button>
+                        </div>
+                        <InputText id="@NameInputId" @bind-Value="_contactForm.Name" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white" />
                     </div>
                     <div class="space-y-1">
-                        <label class="text-[10px] font-mono text-slate-500 uppercase">邮件 *</label>
-                        <InputText @bind-Value="_contactForm.Email" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white" />
+                        <div class="flex items-center justify-between gap-2">
+                            <label class="text-[10px] font-mono text-slate-500 uppercase">邮件 *</label>
+                            <button type="button"
+                                    @onclick="() => ToggleSpeechAsync(SpeechField.Email, EmailInputId)"
+                                    disabled="@(_speechBusy || (_isRecording && _activeField != SpeechField.Email))"
+                                    title="语音输入邮件"
+                                    class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed @GetMicButtonClass(SpeechField.Email)">
+                                <span class="material-symbols-outlined text-[13px]">@(_isRecording && _activeField == SpeechField.Email ? "stop_circle" : "mic")</span>
+                                @(_isRecording && _activeField == SpeechField.Email ? "停止" : "语音")
+                            </button>
+                        </div>
+                        <InputText id="@EmailInputId" @bind-Value="_contactForm.Email" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white" />
                     </div>
                 </div>
                 <div class="space-y-1">
-                    <label class="text-[10px] font-mono text-slate-500 uppercase">内容 *</label>
-                    <InputTextArea @bind-Value="_contactForm.Message" rows="4" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white resize-none" />
+                    <div class="flex items-center justify-between gap-2">
+                        <label class="text-[10px] font-mono text-slate-500 uppercase">内容 *</label>
+                        <button type="button"
+                                @onclick="() => ToggleSpeechAsync(SpeechField.Message, MessageInputId)"
+                                disabled="@(_speechBusy || (_isRecording && _activeField != SpeechField.Message))"
+                                title="语音输入内容"
+                                class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed @GetMicButtonClass(SpeechField.Message)">
+                            <span class="material-symbols-outlined text-[13px]">@(_isRecording && _activeField == SpeechField.Message ? "stop_circle" : "mic")</span>
+                            @(_isRecording && _activeField == SpeechField.Message ? "停止" : "语音")
+                        </button>
+                    </div>
+                    <InputTextArea id="@MessageInputId" @bind-Value="_contactForm.Message" rows="4" class="w-full bg-[#051424] border border-slate-800 rounded p-2.5 text-xs text-white resize-none" />
                 </div>
+
+                @if (_speechBusy)
+                {
+                    <div class="p-2.5 bg-slate-700/20 border border-slate-600/40 rounded text-xs text-slate-300 font-mono">
+                        正在检查麦克风权限，请留意浏览器授权提示…
+                    </div>
+                }
+
+                @if (_isRecording)
+                {
+                    <div class="p-2.5 bg-[#4fdbc8]/10 border border-[#4fdbc8]/30 rounded text-xs text-[#4fdbc8] font-mono flex items-start gap-2">
+                        <span class="w-2 h-2 mt-1 bg-red-500 rounded-full animate-pulse flex-shrink-0"></span>
+                        <div class="flex-grow">
+                            <div>正在聆听（@GetFieldLabel(_activeField)）… 识别结果会实时回填到输入框</div>
+                            @if (!string.IsNullOrWhiteSpace(_interimText))
+                            {
+                                <div class="mt-1 text-slate-300">实时识别：@_interimText</div>
+                            }
+                        </div>
+                        <button type="button" @onclick="StopSpeechAsync"
+                                class="text-[10px] px-2 py-0.5 rounded border border-red-500/50 text-red-300 hover:bg-red-500/10 cursor-pointer">
+                            停止录音
+                        </button>
+                    </div>
+                }
+
+                @if (!string.IsNullOrEmpty(_speechError))
+                {
+                    <div role="alert" class="p-3 bg-red-500/10 border border-red-500/30 rounded text-xs text-red-300 font-mono flex items-start gap-2">
+                        <span class="material-symbols-outlined text-[16px] leading-none">error_outline</span>
+                        <span>@_speechError</span>
+                    </div>
+                }
+                else if (!_speechBusy && !_isRecording && !string.IsNullOrEmpty(_speechStatus))
+                {
+                    <div class="p-2.5 bg-slate-700/20 border border-slate-600/40 rounded text-xs text-slate-400 font-mono">
+                        @_speechStatus
+                    </div>
+                }
 
                 @if (ShowSuccessMsg)
                 {
@@ -110,6 +182,278 @@
     public HubConnection? HubConnection { get; set; }
 
     private ContactForm _contactForm = new();
+
+    private const string SpeechModulePath = "./js/speechRecognition.js";
+    private const string NameInputId = "contact-name";
+    private const string EmailInputId = "contact-email";
+    private const string MessageInputId = "contact-message";
+
+    private IJSObjectReference? _speechModule;
+    private DotNetObjectReference<ContactSection>? _speechCallback;
+    private bool _speechBusy;
+    private bool _isRecording;
+    private SpeechField? _activeField;
+    private string? _speechError;
+    private string? _speechStatus;
+    private string? _interimText;
+
+    private enum SpeechField
+    {
+        Name,
+        Email,
+        Message
+    }
+
+    private async Task<IJSObjectReference> EnsureSpeechModuleAsync()
+    {
+        if (_speechModule is null)
+        {
+            _speechCallback ??= DotNetObjectReference.Create(this);
+            _speechModule = await JS.InvokeAsync<IJSObjectReference>("import", SpeechModulePath);
+        }
+
+        return _speechModule;
+    }
+
+    private Task ToggleSpeechAsync(SpeechField field, string elementId)
+        => _isRecording && _activeField == field
+            ? StopSpeechAsync()
+            : StartSpeechAsync(field, elementId);
+
+    private async Task StartSpeechAsync(SpeechField field, string elementId)
+    {
+        _speechError = null;
+        _speechStatus = null;
+        _interimText = null;
+
+        try
+        {
+            var module = await EnsureSpeechModuleAsync();
+            var support = await module.InvokeAsync<SpeechSupportDetails>("getSupportDetails");
+
+            if (!support.Recognition || !support.Microphone)
+            {
+                _speechError = !support.Microphone
+                    ? (!support.SecureContext
+                        ? "当前页面不是安全上下文，浏览器不允许访问麦克风。请通过 HTTPS 或 localhost 打开，或手动输入。"
+                        : "当前环境不支持麦克风访问，请更换主流浏览器（推荐 Chrome / Edge）或手动输入。")
+                    : "当前浏览器不支持语音识别，请使用 Chrome / Edge 等支持 Web Speech API 的浏览器，或手动输入。";
+                return;
+            }
+
+            _speechBusy = true;
+            await InvokeAsync(StateHasChanged);
+
+            var permission = await module.InvokeAsync<SpeechPermissionResult>("requestMicrophonePermission");
+            if (!permission.Granted)
+            {
+                _speechError = string.IsNullOrWhiteSpace(permission.Message)
+                    ? "无法访问麦克风，请检查浏览器权限设置后重试，或手动输入。"
+                    : permission.Message;
+                return;
+            }
+
+            _activeField = field;
+            _isRecording = true;
+            _speechStatus = "语音识别已启动，正在聆听…";
+            await InvokeAsync(StateHasChanged);
+
+            var started = await module.InvokeAsync<bool>(
+                "start",
+                elementId,
+                _speechCallback,
+                GetFieldKey(field),
+                "zh-CN");
+
+            if (!started)
+            {
+                _isRecording = false;
+                _activeField = null;
+                _speechStatus = null;
+            }
+        }
+        catch (JSException ex)
+        {
+            _speechError = $"语音识别初始化失败：{ex.Message}。请刷新页面重试，或手动输入。";
+            _isRecording = false;
+            _activeField = null;
+        }
+        catch (Exception ex)
+        {
+            _speechError = $"语音识别启动失败：{ex.Message}。请手动输入。";
+            _isRecording = false;
+            _activeField = null;
+        }
+        finally
+        {
+            _speechBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task StopSpeechAsync()
+    {
+        if (_speechModule is not null)
+        {
+            try
+            {
+                await _speechModule.InvokeVoidAsync("stop");
+            }
+            catch (JSException ex)
+            {
+                _speechError = $"停止录音失败：{ex.Message}。请手动修改输入框内容。";
+                _isRecording = false;
+                _activeField = null;
+                _interimText = null;
+            }
+        }
+        else
+        {
+            _isRecording = false;
+            _activeField = null;
+            _interimText = null;
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnSpeechStarted(SpeechFieldPayload payload)
+    {
+        _activeField = ParseField(payload.FieldKey);
+        _isRecording = true;
+        _speechStatus = $"正在聆听（{GetFieldLabel(_activeField)}）…";
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnSpeechResult(SpeechResultPayload payload)
+    {
+        SetFieldValue(payload.FieldKey, payload.Value);
+        _interimText = string.IsNullOrWhiteSpace(payload.InterimText) ? null : payload.InterimText;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnSpeechError(SpeechErrorPayload payload)
+    {
+        _speechError = string.IsNullOrWhiteSpace(payload.Message)
+            ? "语音识别失败，请重试或手动输入。"
+            : payload.Message;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnSpeechStopped(SpeechFieldPayload payload)
+    {
+        _isRecording = false;
+        _activeField = null;
+        _interimText = null;
+        _speechStatus = "语音输入已结束，识别文本已回填到输入框。";
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void SetFieldValue(string fieldKey, string value)
+    {
+        switch (fieldKey)
+        {
+            case "name":
+                _contactForm.Name = value;
+                break;
+            case "email":
+                _contactForm.Email = value;
+                break;
+            case "message":
+                _contactForm.Message = value;
+                break;
+        }
+    }
+
+    private static string GetFieldKey(SpeechField field) => field switch
+    {
+        SpeechField.Name => "name",
+        SpeechField.Email => "email",
+        SpeechField.Message => "message",
+        _ => throw new ArgumentOutOfRangeException(nameof(field))
+    };
+
+    private static SpeechField? ParseField(string? fieldKey) => fieldKey switch
+    {
+        "name" => SpeechField.Name,
+        "email" => SpeechField.Email,
+        "message" => SpeechField.Message,
+        _ => null
+    };
+
+    private static string GetFieldLabel(SpeechField? field) => field switch
+    {
+        SpeechField.Name => "姓名",
+        SpeechField.Email => "邮件",
+        SpeechField.Message => "内容",
+        _ => "对应输入框"
+    };
+
+    private string GetMicButtonClass(SpeechField field)
+        => _isRecording && _activeField == field
+            ? "border-red-500/60 text-red-400 bg-red-500/10"
+            : "border-slate-700 text-slate-400 hover:border-[#4fdbc8] hover:text-[#4fdbc8]";
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_speechModule is not null)
+        {
+            try
+            {
+                await _speechModule.InvokeVoidAsync("stop");
+            }
+            catch
+            {
+                // 组件释放时忽略语音识别停止异常
+            }
+
+            try
+            {
+                await _speechModule.DisposeAsync();
+            }
+            catch
+            {
+                // 组件释放时忽略模块释放异常
+            }
+        }
+
+        _speechCallback?.Dispose();
+    }
+
+    public sealed class SpeechSupportDetails
+    {
+        public bool Recognition { get; set; }
+        public bool Microphone { get; set; }
+        public bool SecureContext { get; set; }
+    }
+
+    public sealed class SpeechPermissionResult
+    {
+        public bool Granted { get; set; }
+        public string Message { get; set; } = string.Empty;
+    }
+
+    public class SpeechFieldPayload
+    {
+        public string FieldKey { get; set; } = string.Empty;
+    }
+
+    public sealed class SpeechResultPayload : SpeechFieldPayload
+    {
+        public string Value { get; set; } = string.Empty;
+        public string FinalText { get; set; } = string.Empty;
+        public string InterimText { get; set; } = string.Empty;
+    }
+
+    public sealed class SpeechErrorPayload
+    {
+        public string Code { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+    }
 
     /// <summary>
     /// 切换实时日志订阅（交由父组件向 Hub 发送订阅/退订指令）
