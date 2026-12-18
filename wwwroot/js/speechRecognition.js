@@ -1,5 +1,6 @@
 let currentSession = null;
 let nextSessionId = 0;
+let microphonePermissionGranted = false;
 
 export function getSupportDetails() {
     const recognition = typeof window !== 'undefined' &&
@@ -23,17 +24,23 @@ export async function requestMicrophonePermission() {
         };
     }
 
+    if (microphonePermissionGranted) {
+        return { granted: true, message: '' };
+    }
+
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         stream.getTracks().forEach(track => track.stop());
+        microphonePermissionGranted = true;
         return { granted: true, message: '' };
     } catch (error) {
+        microphonePermissionGranted = false;
         return { granted: false, message: describeMediaError(error) };
     }
 }
 
 export function start(elementId, callbackRef, fieldKey, language = 'zh-CN') {
-    stop();
+    resetActiveSession();
 
     const details = getSupportDetails();
     if (!details.recognition || !details.microphone) {
@@ -71,6 +78,7 @@ export function start(elementId, callbackRef, fieldKey, language = 'zh-CN') {
         recognition: null,
         stopRequested: false,
         finalized: false,
+        ended: false,
         lastError: null,
         restartTimer: null
     };
@@ -117,6 +125,10 @@ export function start(elementId, callbackRef, fieldKey, language = 'zh-CN') {
             const code = event.error || 'unknown';
             session.lastError = code;
 
+            if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
+                microphonePermissionGranted = false;
+            }
+
             if (code === 'aborted' && session.stopRequested) {
                 return;
             }
@@ -137,6 +149,8 @@ export function start(elementId, callbackRef, fieldKey, language = 'zh-CN') {
             if (currentSession !== session || session.finalized) {
                 return;
             }
+
+            session.ended = true;
 
             if (session.interimText) {
                 session.finalText += session.interimText;
@@ -204,6 +218,31 @@ export function stop() {
     }
 }
 
+function resetActiveSession() {
+    const session = currentSession;
+    if (!session) {
+        return;
+    }
+
+    session.stopRequested = true;
+    session.ended = true;
+
+    if (session.restartTimer !== null) {
+        window.clearTimeout(session.restartTimer);
+        session.restartTimer = null;
+    }
+
+    if (session.recognition) {
+        try {
+            session.recognition.abort();
+        } catch {
+            // 识别实例已结束时忽略中止异常
+        }
+    }
+
+    finalize(session);
+}
+
 function pushValue(session) {
     if (session.finalized) {
         return;
@@ -237,6 +276,14 @@ function finalize(session) {
     }
 
     if (session.recognition) {
+        if (!session.ended) {
+            try {
+                session.recognition.abort();
+            } catch {
+                // 识别实例已结束时忽略中止异常
+            }
+        }
+
         session.recognition.onstart = null;
         session.recognition.onresult = null;
         session.recognition.onerror = null;
@@ -298,7 +345,7 @@ function describeSpeechError(code) {
         case 'service-not-allowed':
             return {
                 code,
-                message: '麦克风权限被拒绝或语音服务被禁用。请允许浏览器使用麦克风后重试，也可以手动输入。'
+                message: '麦克风权限被拒绝或语音服务被禁用。请允许浏览器使用麦克风后重试；iOS Safari 对语音识别支持有限，建议改用 Chrome / Edge 或手动输入。'
             };
         case 'audio-capture':
             return { code, message: '未检测到可用的麦克风设备，请连接麦克风后重试或手动输入。' };
