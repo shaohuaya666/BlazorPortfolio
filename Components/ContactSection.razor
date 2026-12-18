@@ -196,6 +196,10 @@
     private string? _speechError;
     private string? _speechStatus;
     private string? _interimText;
+    private bool _speechSupportChecked;
+    private bool _speechSupported;
+    private string? _speechSupportError;
+    private bool _micPermissionGranted;
 
     private enum SpeechField
     {
@@ -229,28 +233,40 @@
         try
         {
             var module = await EnsureSpeechModuleAsync();
-            var support = await module.InvokeAsync<SpeechSupportDetails>("getSupportDetails");
 
-            if (!support.Recognition || !support.Microphone)
+            if (!_speechSupportChecked)
             {
-                _speechError = !support.Microphone
+                var support = await module.InvokeAsync<SpeechSupportDetails>("getSupportDetails");
+                _speechSupported = support.Recognition && support.Microphone;
+                _speechSupportError = !support.Microphone
                     ? (!support.SecureContext
                         ? "当前页面不是安全上下文，浏览器不允许访问麦克风。请通过 HTTPS 或 localhost 打开，或手动输入。"
                         : "当前环境不支持麦克风访问，请更换主流浏览器（推荐 Chrome / Edge）或手动输入。")
                     : "当前浏览器不支持语音识别，请使用 Chrome / Edge 等支持 Web Speech API 的浏览器，或手动输入。";
+                _speechSupportChecked = true;
+            }
+
+            if (!_speechSupported)
+            {
+                _speechError = _speechSupportError;
                 return;
             }
 
-            _speechBusy = true;
-            await InvokeAsync(StateHasChanged);
-
-            var permission = await module.InvokeAsync<SpeechPermissionResult>("requestMicrophonePermission");
-            if (!permission.Granted)
+            if (!_micPermissionGranted)
             {
-                _speechError = string.IsNullOrWhiteSpace(permission.Message)
-                    ? "无法访问麦克风，请检查浏览器权限设置后重试，或手动输入。"
-                    : permission.Message;
-                return;
+                _speechBusy = true;
+                await InvokeAsync(StateHasChanged);
+
+                var permission = await module.InvokeAsync<SpeechPermissionResult>("requestMicrophonePermission");
+                if (!permission.Granted)
+                {
+                    _speechError = string.IsNullOrWhiteSpace(permission.Message)
+                        ? "无法访问麦克风，请检查浏览器权限设置后重试，或手动输入。"
+                        : permission.Message;
+                    return;
+                }
+
+                _micPermissionGranted = true;
             }
 
             _activeField = field;
@@ -340,6 +356,16 @@
         _speechError = string.IsNullOrWhiteSpace(payload.Message)
             ? "语音识别失败，请重试或手动输入。"
             : payload.Message;
+        _isRecording = false;
+        _activeField = null;
+        _interimText = null;
+        _speechStatus = null;
+
+        if (payload.Code is "not-allowed" or "service-not-allowed" or "audio-capture")
+        {
+            _micPermissionGranted = false;
+        }
+
         return InvokeAsync(StateHasChanged);
     }
 
